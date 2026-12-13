@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>尖塔牌途｜程序化牌組構築 Roguelite</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:#17121f;color:#f0eaf8}
+header,main,footer{max-width:980px;margin:0 auto;padding:12px 14px}
+h1{font-size:1.45rem;margin:.2em 0}
+.sub{color:#c4b5dd;font-size:.92rem;line-height:1.55}
+.panel{background:#241a33;border:1px solid #453262;border-radius:14px;padding:12px;margin:12px 0}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+button{background:#5b3a8e;color:#fff;border:1px solid #8563c4;border-radius:10px;padding:10px 14px;font-size:1rem;cursor:pointer;min-height:44px}
+button:disabled{opacity:.4;cursor:not-allowed}
+button.secondary{background:#33254d}
+input{background:#17121f;color:#fff;border:1px solid #5b4680;border-radius:8px;padding:10px;font-size:1rem;min-height:44px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px}
+.stat{background:#1b1329;border-radius:10px;padding:8px;text-align:center}
+.stat b{display:block;font-size:1.2rem;color:#ffd968}
+.maprow{display:flex;justify-content:center;gap:10px;margin:6px 0;flex-wrap:wrap}
+.node{min-width:86px;padding:8px 6px;font-size:.92rem;line-height:1.35;background:#2c2145}
+.node.avail{background:#7a4fc0;border-color:#ffd968;box-shadow:0 0 0 2px #ffd96855}
+.node.done{opacity:.45}
+.node.boss{background:#6e2430;border-color:#ff8a8a}
+.node small{display:block;color:#d8ccf2;font-size:.75rem}
+.enemies,.hand{display:flex;flex-wrap:wrap;gap:10px}
+.enemy,.card{flex:1 1 150px;max-width:240px;background:#2c2145;border:2px solid #55407f;border-radius:12px;padding:10px;text-align:left;color:#f0eaf8}
+.enemy.selected{border-color:#ffd968}
+.enemy .intent{color:#ffb3b3;font-weight:700}
+.bar{height:12px;background:#120c1c;border-radius:6px;overflow:hidden;margin:5px 0}
+.bar i{display:block;height:100%;background:#c93b4a}
+.bar.hp i{background:#4caf6d}
+.card{cursor:pointer}
+.card .cost{display:inline-block;background:#e8b93e;color:#1c1c1c;font-weight:800;border-radius:50%;width:28px;height:28px;line-height:28px;text-align:center}
+.card.rare{border-color:#e8b93e}.card.uncommon{border-color:#5aa7d6}
+.card small{display:block;color:#cdbfe8;line-height:1.5;margin-top:5px}
+.card:disabled{opacity:.45}
+#log{background:#120c1c;border-radius:10px;padding:10px;max-height:170px;overflow:auto;font-size:.9rem;line-height:1.6;white-space:pre-line}
+.note{color:#c4b5dd;line-height:1.65;font-size:.92rem}
+footer{color:#a894c4;font-size:.85rem;line-height:1.6;border-top:1px solid #453262}
+.hidden{display:none}
+.relic{display:inline-block;background:#3a2a58;border:1px solid #8563c4;border-radius:999px;padding:3px 10px;margin:2px;font-size:.88rem}
+</style>
+</head>
+<body>
+<header>
+<h1>🗼 尖塔牌途</h1>
+<p class="sub">程序化牌組構築 Roguelite：種子生成地圖（戰鬥／精英／休息／商店／事件／Boss），能量、手牌、抽牌與棄牌堆管理，卡牌獎勵、遺物、敵人意圖、血量與金幣——同一種子永遠生成同一局。</p>
+</header>
+<main>
+<section class="panel">
+<div class="row">
+<label for="seed">種子</label><input id="seed" placeholder="例如 12345 或任意文字" size="18">
+<button id="b-new">開始新局</button>
+<button id="b-deck" class="secondary">查看牌組</button>
+</div>
+<div class="stats">
+<div class="stat">生命<b id="st-hp">-</b></div>
+<div class="stat">金幣<b id="st-gold">-</b></div>
+<div class="stat">樓層<b id="st-floor">-</b></div>
+<div class="stat">牌組張數<b id="st-deck">-</b></div>
+<div class="stat">階段<b id="st-phase">-</b></div>
+</div>
+<div class="row"><span>遺物：</span><span id="relics">（無）</span></div>
+<div id="deckView" class="hidden note"></div>
+<p id="status" role="status" class="note"></p>
+</section>
+
+<section class="panel" id="mapPanel">
+<h2>地圖（由下往上爬，發亮節點可前往）</h2>
+<div id="map"></div>
+<p class="note">⚔️戰鬥　💀精英（獎勵遺物）　🔥休息（回復或升級卡牌）　🛒商店　❓事件　👑Boss。只能沿連線前往下一層節點。</p>
+</section>
+
+<section class="panel hidden" id="battlePanel">
+<h2>戰鬥 <span id="turnInfo"></span></h2>
+<div class="enemies" id="enemies"></div>
+<p class="note" id="playerInfo"></p>
+<h3>手牌（點敵人選目標，點卡牌打出）</h3>
+<div class="hand" id="hand"></div>
+<div class="row">
+<span id="pileInfo" class="note"></span>
+<button id="b-end">結束回合 ▶</button>
+</div>
+</section>
+
+<section class="panel hidden" id="rewardPanel">
+<h2>🎁 戰利品</h2>
+<p class="note" id="rewardInfo"></p>
+<div class="hand" id="rewardCards"></div>
+<div class="row"><button id="b-skip-reward" class="secondary">跳過卡牌獎勵</button></div>
+</section>
+
+<section class="panel hidden" id="shopPanel">
+<h2>🛒 商店</h2>
+<div class="hand" id="shopItems"></div>
+<div class="row"><button id="b-leave-shop" class="secondary">離開商店</button></div>
+</section>
+
+<section class="panel hidden" id="restPanel">
+<h2>🔥 休息處（二選一）</h2>
+<div class="row">
+<button id="b-rest-heal">休息回復 30% 生命</button>
+<button id="b-skip-rest" class="secondary">直接離開</button>
+</div>
+<p class="note">或鍛造升級一張卡牌（傷害／格擋／毒提升）：</p>
+<div class="hand" id="restCards"></div>
+</section>
+
+<section class="panel hidden" id="eventPanel">
+<h2 id="eventTitle">❓ 事件</h2>
+<p class="note" id="eventText"></p>
+<div class="row" id="eventChoices"></div>
+</section>
+
+<section class="panel">
+<h2>戰鬥日誌</h2>
+<div id="log"></div>
+<h2>規則速記</h2>
+<ul class="note">
+<li>每回合 3 能量、抽 5 張牌；回合結束棄掉手牌，格擋在你的回合開始時清空。</li>
+<li>敵人頭上顯示下一個意圖（攻擊／格擋／強化／削弱），依固定模式循環，善用它決定攻守。</li>
+<li>虛弱：造成的傷害 −25%；易傷：受到的傷害 +50%；毒：在敵人回合開始時造成等量傷害（無視格擋）後遞減 1。減益持續回合數於受影響方回合結束時遞減（簡化規則）。</li>
+<li>抽牌堆抽空時，棄牌堆洗回抽牌堆。精英戰必掉遺物；擊敗 Boss 即通關，生命歸零即結束（不死鳥遺物可復活一次）。</li>
+<li>種子決定地圖、敵人、洗牌、獎勵與事件；同種子＋同選擇＝同結果。</li>
+</ul>
+</section>
+</main>
+<footer>
+<p>免責聲明：本頁為非營利教育／娛樂用途的原創小型遊戲，卡牌、敵人與遺物均為原創設計，與任何商業遊戲無關；不含真實貨幣交易或博弈成分。遊戲平衡為示意，進度僅存在於本頁面記憶體，重新整理即重置。</p>
+</footer>
+<script>
+"use strict";
+(function(){
+/* ---------- seeded RNG ---------- */
+function hashSeed(s){
+  s=String(s); var h=2166136261>>>0;
+  for(var i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,16777619); }
+  return h>>>0;
+}
+function mulberry32(a){
+  return function(){
+    a|=0; a=a+0x6D2B79F5|0;
+    var t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t;
+    return ((t^t>>>14)>>>0)/4294967296;
+  };
+}
+var rng=mulberry32(1);
+function randInt(n){ return Math.floor(rng()*n); }
+function pick(arr){ return arr[randInt(arr.length)]; }
+function shuffle(arr){
+  for(var i=arr.length-1;i>0;i--){ var j=randInt(i+1),t=arr[i];arr[i]=arr[j];arr[j]=t; }
+  return arr;
+}
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+
+/* ---------- data ---------- */
+var CARDS={
+ strike:{name:"打擊",cost:1,type:"attack",rarity:"starter",damage:6,desc:"造成 6 點傷害。"},
+ defend:{name:"防禦",cost:1,type:"skill",rarity:"starter",block:5,desc:"獲得 5 點格擋。"},
+ bash:{name:"重擊",cost:2,type:"attack",rarity:"starter",damage:8,vuln:2,desc:"造成 8 點傷害，給予 2 層易傷。"},
+ twin:{name:"雙連斬",cost:1,type:"attack",rarity:"common",damage:4,hits:2,desc:"造成 4 點傷害兩次。"},
+ cleave:{name:"橫掃",cost:1,type:"attack",rarity:"common",damage:5,aoe:true,desc:"對所有敵人造成 5 點傷害。"},
+ poison_dart:{name:"毒鏢",cost:1,type:"attack",rarity:"common",damage:3,poison:3,desc:"造成 3 點傷害，給予 3 層毒。"},
+ shrug:{name:"聳肩",cost:1,type:"skill",rarity:"common",block:8,draw:1,desc:"獲得 8 點格擋，抽 1 張牌。"},
+ pommel:{name:"劍柄擊",cost:1,type:"attack",rarity:"common",damage:7,draw:1,desc:"造成 7 點傷害，抽 1 張牌。"},
+ iron_wave:{name:"鐵浪",cost:1,type:"attack",rarity:"common",damage:5,block:5,desc:"造成 5 點傷害，獲得 5 點格擋。"},
+ bandage:{name:"繃帶",cost:1,type:"skill",rarity:"common",heal:6,exhaust:true,desc:"回復 6 點生命。消耗。"},
+ flex:{name:"奮起",cost:0,type:"skill",rarity:"uncommon",strength:2,exhaust:true,desc:"獲得 2 點力量。消耗。"},
+ uppercut:{name:"上勾拳",cost:2,type:"attack",rarity:"uncommon",damage:10,weak:1,vuln:1,desc:"造成 10 點傷害，給予 1 層虛弱與易傷。"},
+ whirlwind:{name:"旋風斬",cost:2,type:"attack",rarity:"uncommon",damage:7,aoe:true,desc:"對所有敵人造成 7 點傷害。"},
+ toxic_cloud:{name:"毒霧",cost:1,type:"skill",rarity:"uncommon",poison:4,aoe:true,desc:"給予所有敵人 4 層毒。"},
+ battle_trance:{name:"戰意",cost:0,type:"skill",rarity:"uncommon",draw:3,desc:"抽 3 張牌。"},
+ energy_surge:{name:"能量湧流",cost:0,type:"skill",rarity:"uncommon",energy:2,exhaust:true,desc:"獲得 2 點能量。消耗。"},
+ heavy:{name:"重斬",cost:2,type:"attack",rarity:"uncommon",damage:16,desc:"造成 16 點傷害。"},
+ bloodletting:{name:"放血",cost:0,type:"skill",rarity:"uncommon",hpLoss:3,energy:2,desc:"失去 3 點生命，獲得 2 點能量。"},
+ bludgeon:{name:"粉碎",cost:3,type:"attack",rarity:"rare",damage:28,desc:"造成 28 點傷害。"},
+ immolate:{name:"焚身斬",cost:2,type:"attack",rarity:"rare",damage:18,aoe:true,desc:"對所有敵人造成 18 點傷害。"},
+ offering:{name:"獻祭",cost:0,type:"skill",rarity:"rare",hpLoss:4,energy:2,draw:3,exhaust:true,desc:"失去 4 點生命，獲得 2 點能量，抽 3 張牌。消耗。"},
+ fortress:{name:"堡壘",cost:2,type:"skill",rarity:"rare",block:18,desc:"獲得 18 點格擋。"},
+ venom_blade:{name:"毒刃",cost:2,type:"attack",rarity:"rare",damage:9,poison:5,desc:"造成 9 點傷害，給予 5 層毒。"},
+ adrenaline:{name:"腎上腺素",cost:0,type:"skill",rarity:"rare",energy:1,draw:2,exhaust:true,desc:"獲得 1 點能量，抽 2 張牌。消耗。"},
+ demon_power:{name:"惡魔之力",cost:3,type:"skill",rarity:"rare",strength:3,exhaust:true,desc:"獲得 3 點力量。消耗。"}
+};
+var CARD_POOL=Object.keys(CARDS).filter(function(id){return CARDS[id].rarity!=="starter";});
+var RELICS={
+ anchor:{name:"⚓ 船錨",desc:"每場戰鬥開始獲得 10 點格擋。"},
+ lantern:{name:"🏮 提燈",desc:"每場戰鬥第一回合 +1 能量。"},
+ battery:{name:"🔋 電池",desc:"每回合 +1 能量。"},
+ pocket_watch:{name:"⌚ 懷錶",desc:"每回合多抽 1 張牌。"},
+ blood_vial:{name:"🩸 血瓶",desc:"每場戰鬥勝利後回復 2 點生命。"},
+ strawberry:{name:"🍓 草莓",desc:"拾取時生命上限 +10 並回復 10。"},
+ whetstone:{name:"🪨 磨刀石",desc:"每場戰鬥開始獲得 1 點力量。"},
+ thorns:{name:"🌵 荊棘甲",desc:"被攻擊時反彈 3 點傷害給攻擊者。"},
+ coin_purse:{name:"👛 金幣袋",desc:"拾取時 +50 金幣，戰鬥金幣獎勵 +25%。"},
+ member_card:{name:"💳 會員卡",desc:"商店價格 −20%。"},
+ phoenix:{name:"🔥 不死鳥",desc:"生命歸零時以 50% 生命復活一次。"},
+ snake_ring:{name:"🐍 蛇戒",desc:"敵人開場帶 2 層毒。"}
+};
+var ENEMIES={
+ slime:{name:"史萊姆",hp:28,pattern:[{kind:"attack",value:7},{kind:"attack",value:7},{kind:"block",value:8}]},
+ cultist:{name:"邪教徒",hp:32,pattern:[{kind:"buff",value:2},{kind:"attack",value:6},{kind:"attack",value:8}]},
+ jaw_worm:{name:"顎蟲",hp:36,pattern:[{kind:"attack",value:9},{kind:"block",value:6},{kind:"attack",value:7}]},
+ louse:{name:"虱蟲",hp:24,pattern:[{kind:"attack",value:5},{kind:"attack",value:6}]},
+ gremlin:{name:"小鬼",hp:26,pattern:[{kind:"attack",value:8},{kind:"debuff",debuff:"weak",value:1},{kind:"attack",value:6}]},
+ skeleton:{name:"骷髏兵",hp:30,pattern:[{kind:"attack",value:8},{kind:"block",value:7},{kind:"attack",value:9}]},
+ mushroom:{name:"毒菇",hp:34,pattern:[{kind:"debuff",debuff:"vuln",value:1},{kind:"attack",value:6},{kind:"attack",value:8}]},
+ bat:{name:"洞窟蝙蝠",hp:26,pattern:[{kind:"attack",value:4,hits:2},{kind:"attack",value:7}]},
+ knight:{name:"墮落騎士",hp:72,elite:true,pattern:[{kind:"attack",value:12},{kind:"block",value:12},{kind:"buff",value:2},{kind:"attack",value:14}]},
+ spider:{name:"母蜘蛛",hp:80,elite:true,pattern:[{kind:"debuff",debuff:"weak",value:1},{kind:"attack",value:10},{kind:"attack",value:6,hits:2}]},
+ golem:{name:"石像守衛",hp:94,elite:true,pattern:[{kind:"block",value:15},{kind:"attack",value:14},{kind:"attack",value:11}]},
+ dragon:{name:"尖塔巨龍",hp:165,boss:true,pattern:[{kind:"attack",value:16},{kind:"buff",value:2},{kind:"attack",value:9,hits:2},{kind:"debuff",debuff:"vuln",value:1},{kind:"attack",value:20}]},
+ lich:{name:"巫妖王",hp:145,boss:true,pattern:[{kind:"debuff",debuff:"weak",value:1},{kind:"attack",value:13},{kind:"block",value:14},{kind:"attack",value:8,hits:2}]}
+};
+var NORMAL_IDS=Object.keys(ENEMIES).filter(function(id){return !ENEMIES[id].elite&&!ENEMIES[id].boss;});
+var ELITE_IDS=Object.keys(ENEMIES).filter(function(id){return ENEMIES[id].elite;});
+var BOSS_IDS=Object.keys(ENEMIES).filter(function(id){return ENEMIES[id].boss;});
+var EVENTS=[
+ {id:"shrine",title:"⛩️ 古老神龕",text:"神龕散發微光，祭壇上放著一件遺物。",
+  choices:[{label:"祈禱（回復 25 生命）",effect:"heal25"},
+           {label:"取走遺物（失去 10 生命）",effect:"relic_hurt"}]},
+ {id:"ghost_merchant",title:"👻 幽靈商人",text:"「用 50 金幣，換我手上這件寶物，如何？」",
+  choices:[{label:"支付 50 金幣換遺物",effect:"buy_relic",gold:50},
+           {label:"婉拒，休息片刻（回復 5）",effect:"heal5"}]},
+ {id:"trap",title:"🪤 陷阱寶箱",text:"寶箱裡金光閃閃，但機關的喀噠聲令人不安。",
+  choices:[{label:"硬開（失去 8 生命，+80 金幣）",effect:"trap_gold"},
+           {label:"小心離開（無事發生）",effect:"nothing"}]},
+ {id:"library",title:"📚 廢棄圖書館",text:"書頁間夾著失傳的招式心得。",
+  choices:[{label:"研讀（隨機升級一張卡）",effect:"upgrade_random"},
+           {label:"抄錄新招（獲得隨機卡牌）",effect:"gain_card"}]}
+];
+var NODE_LABEL={battle:"⚔️ 戰鬥",elite:"💀 精英",rest:"🔥 休息",shop:"🛒 商店",event:"❓ 事件",boss:"👑 Boss"};
+var ROWS=10;
+
+/* ---------- state ---------- */
+var uidSeq=1;
+var state=null;
+function log(msg){ state.log.push(msg); if(state.log.length>80) state.log.shift(); }
+function hasRelic(id){ return state.relics.some(function(r){return r.id===id;}); }
+function makeCard(cardId){ return {uid:uidSeq++,cardId:cardId,upgraded:false}; }
+function effectiveCard(inst){
+  var base=CARDS[inst.cardId], c={};
+  Object.keys(base).forEach(function(k){c[k]=base[k];});
+  c.cardId=inst.cardId; c.uid=inst.uid; c.upgraded=inst.upgraded; c.hits=base.hits||1;
+  if(inst.upgraded){
+    c.name=base.name+"+";
+    if(c.damage) c.damage+= (c.hits>1?2:3);
+    if(c.block) c.block+=3;
+    if(c.poison) c.poison+=2;
+    if(c.heal) c.heal+=3;
+  }
+  return c;
+}
+function generateMap(){
+  var rows=[], id=0;
+  for(var r=0;r<ROWS;r++){
+    var count = r===ROWS-1?1:(2+randInt(3)); /* 2-4 */
+    var row=[];
+    for(var i=0;i<count;i++){
+      var type;
+      if(r===0) type="battle";
+      else if(r===ROWS-1) type="boss";
+      else if(r===ROWS-2) type=i%2===0?"rest":"shop";
+      else{
+        var roll=rng();
+        type=roll<0.48?"battle":roll<0.60?"elite":roll<0.73?"rest":roll<0.83?"shop":"event";
+      }
+      row.push({id:id++,row:r,col:i,type:type,next:[],visited:false});
+    }
+    rows.push(row);
+  }
+  for(var r2=0;r2<ROWS-1;r2++){
+    var cur=rows[r2], nxt=rows[r2+1];
+    cur.forEach(function(node){
+      var frac=cur.length===1?0.5:node.col/(cur.length-1);
+      var nearest=Math.round(frac*(nxt.length-1));
+      node.next.push(nxt[nearest].id);
+      if(nxt.length>1&&rng()<0.55){
+        var alt=clamp(nearest+(rng()<0.5?-1:1),0,nxt.length-1);
+        if(node.next.indexOf(nxt[alt].id)<0) node.next.push(nxt[alt].id);
+      }
+    });
+    /* guarantee variety: at least one elite/event/shop/rest in the middle rows */
+    if(r2===0){
+      ["elite","event","shop","rest"].forEach(function(type){
+        var middle=[];
+        for(var rr=1;rr<ROWS-2;rr++) rows[rr].forEach(function(n){middle.push(n);});
+        if(!middle.some(function(n){return n.type===type;})){
+          var battles=middle.filter(function(n){return n.type==="battle";});
+          if(battles.length) battles[randInt(battles.length)].type=type;
+        }
+      });
+    }
+    /* guarantee every next node reachable */
+    nxt.forEach(function(node){
+      var hasIn=cur.some(function(c){return c.next.indexOf(node.id)>=0;});
+      if(!hasIn){
+        var frac=nxt.length===1?0.5:node.col/(nxt.length-1);
+        var from=cur[Math.round(frac*(cur.length-1))];
+        from.next.push(node.id);
+      }
+    });
+  }
+  return rows;
+}
+function allNodes(){ var out=[]; state.map.forEach(function(r){r.forEach(function(n){out.push(n);});}); return out; }
+function nodeById(id){ return allNodes().filter(function(n){return n.id===id;})[0]||null; }
+function availableNodes(){
+  if(state.phase!=="map") return [];
+  if(state.currentNodeId===null) return state.map[0].slice();
+  var cur=nodeById(state.currentNodeId);
+  return cur.next.map(nodeById).filter(Boolean);
+}
+function newRun(seed){
+  if(seed===undefined||seed===""||seed===null) seed=String(Date.now());
+  rng=mulberry32(hashSeed(seed));
+  uidSeq=1;
+  var deck=[];
+  for(var i=0;i<5;i++) deck.push(makeCard("strike"));
+  for(var j=0;j<4;j++) deck.push(makeCard("defend"));
+  deck.push(makeCard("bash"));
+  state={seed:String(seed),phase:"map",hp:70,maxHp:70,gold:99,deck:deck,relics:[],
+         map:generateMap(),currentNodeId:null,battle:null,reward:null,shop:null,event:null,
+         log:[],stats:{battlesWon:0,cardsPlayed:0,nodesVisited:0},selectedTarget:0};
+  log("新局開始（種子 "+state.seed+"）。選擇第一層節點出發！");
+  render(); return state;
+}
+function stateHash(){
+  var s=JSON.stringify({m:allNodes().map(function(n){return n.type+n.next.join(".");}),
+    d:state.deck.map(function(c){return c.cardId+(c.upgraded?"+":"");}),
+    hp:state.hp,gold:state.gold,phase:state.phase,
+    hand:state.battle?state.battle.hand.map(function(c){return c.cardId;}):null,
+    en:state.battle?state.battle.enemies.map(function(e){return e.enemyId+e.hp;}):null});
+  return hashSeed(s).toString(16);
+}
+
+/* ---------- relics / rewards helpers ---------- */
+function gainRelic(id){
+  if(!id){ var pool=Object.keys(RELICS).filter(function(r){return !hasRelic(r);});
+    if(!pool.length){ state.gold+=40; log("遺物已集滿，改得 40 金幣。"); return null; }
+    id=pick(pool); }
+  state.relics.push({id:id,used:false});
+  log("獲得遺物："+RELICS[id].name+"（"+RELICS[id].desc+"）");
+  if(id==="strawberry"){ state.maxHp+=10; heal(10); }
+  if(id==="coin_purse"){ state.gold+=50; }
+  return id;
+}
+function heal(n){ state.hp=clamp(state.hp+n,0,state.maxHp); }
+function randomCardId(){
+  var roll=rng(), rarity=roll<0.6?"common":roll<0.9?"uncommon":"rare";
+  var pool=CARD_POOL.filter(function(id){return CARDS[id].rarity===rarity;});
+  return pick(pool);
+}
+function checkPlayerDeath(){
+  if(state.hp>0) return false;
+  var ph=state.relics.filter(function(r){return r.id==="phoenix"&&!r.used;})[0];
+  if(ph){ ph.used=true; state.hp=Math.floor(state.maxHp/2);
+    log("🔥 不死鳥燃起！以 "+state.hp+" 點生命復活。"); return false; }
+  state.hp=0; state.phase="lost";
+  log("💀 你倒在了尖塔之中……本局結束。");
+  return true;
+}
+
+/* ---------- node flow ---------- */
+function chooseNode(id){
+  if(state.phase!=="map") return false;
+  var node=availableNodes().filter(function(n){return n.id===id;})[0];
+  if(!node) return false;
+  node.visited=true; state.currentNodeId=id; state.stats.nodesVisited++;
+  log("前往第 "+(node.row+1)+" 層："+NODE_LABEL[node.type]);
+  if(node.type==="battle"||node.type==="elite"||node.type==="boss") startBattle(node.type,node.row);
+  else if(node.type==="shop") openShop();
+  else if(node.type==="rest"){ state.phase="rest"; log("在篝火旁喘口氣：回復或升級卡牌。"); }
+  else if(node.type==="event"){ state.event=JSON.parse(JSON.stringify(pick(EVENTS)));
+    state.phase="event"; log("事件："+state.event.title); }
+  render(); return true;
+}
+function completeNode(){
+  state.battle=null; state.reward=null; state.shop=null; state.event=null;
+  if(state.phase!=="won"&&state.phase!=="lost") state.phase="map";
+  render();
+}
+
+/* ---------- battle ---------- */
+function spawnEnemy(enemyId,row){
+  var base=ENEMIES[enemyId];
+  var hp=base.hp+Math.floor(row*1.5)+randInt(7)-3;
+  return {enemyId:enemyId,name:base.name,hp:hp,maxHp:hp,block:0,poison:hasRelic("snake_ring")?2:0,
+          weak:0,vuln:0,strength:0,pattern:base.pattern,offset:randInt(base.pattern.length),
+          intent:null};
+}
+function setIntent(e,turn){ e.intent=e.pattern[(turn-1+e.offset)%e.pattern.length]; }
+function startBattle(type,row){
+  var ids=[];
+  if(type==="boss") ids=[pick(BOSS_IDS)];
+  else if(type==="elite"){ ids=[pick(ELITE_IDS)]; if(row>=6&&rng()<0.5) ids.push(pick(NORMAL_IDS)); }
+  else{
+    var count=row<2?1:(rng()<0.55?2:1);
+    if(row>=6&&rng()<0.3) count=3;
+    for(var i=0;i<count;i++) ids.push(pick(NORMAL_IDS));
+  }
+  startBattleWith(ids,type,row);
+}
+function startBattleWith(ids,type,row){
+  var enemies=ids.map(function(id){return spawnEnemy(id,row||0);});
+  var drawPile=shuffle(state.deck.slice());
+  state.battle={type:type||"battle",row:row||0,enemies:enemies,hand:[],drawPile:drawPile,
+    discard:[],exhaust:[],energy:3,turn:1,playerBlock:hasRelic("anchor")?10:0,
+    playerWeak:0,playerVuln:0,strength:hasRelic("whetstone")?1:0};
+  state.phase="battle"; state.selectedTarget=0;
+  enemies.forEach(function(e){setIntent(e,1);});
+  refillEnergy(true);
+  drawCards(5+(hasRelic("pocket_watch")?1:0));
+  log("⚔️ 戰鬥開始："+enemies.map(function(e){return e.name+"("+e.hp+")";}).join("、"));
+}
+function refillEnergy(firstTurn){
+  var b=state.battle;
+  b.energy=3+(hasRelic("battery")?1:0)+((firstTurn&&hasRelic("lantern"))?1:0);
+}
+function drawCards(n){
+  var b=state.battle, drawn=0;
+  for(var i=0;i<n;i++){
+    if(!b.drawPile.length){
+      if(!b.discard.length) break;
+      b.drawPile=shuffle(b.discard); b.discard=[];
+      log("棄牌堆洗回抽牌堆。");
+    }
+    b.hand.push(b.drawPile.pop()); drawn++;
+  }
+  return drawn;
+}
+function aliveEnemies(){ return state.battle.enemies.filter(function(e){return e.hp>0;}); }
+function damageEnemy(e,amount,ignoreBlock){
+  if(e.hp<=0) return 0;
+  var dealt=amount;
+  if(!ignoreBlock&&e.block>0){ var absorbed=Math.min(e.block,dealt); e.block-=absorbed; dealt-=absorbed; }
+  e.hp-=dealt;
+  if(e.hp<=0){ e.hp=0; log("💥 "+e.name+" 被擊倒！"); }
+  return dealt;
+}
+function calcPlayerDamage(base,e){
+  var b=state.battle;
+  var mult=(b.playerWeak>0?0.75:1)*((e&&e.vuln>0)?1.5:1);
+  return Math.max(0,Math.floor((base+b.strength)*mult));
+}
+function calcEnemyDamage(e,base){
+  var mult=(e.weak>0?0.75:1)*(state.battle.playerVuln>0?1.5:1);
+  return Math.max(0,Math.floor((base+e.strength)*mult));
+}
+function playCard(handIndex,targetIndex){
+  var b=state.battle;
+  if(state.phase!=="battle"||!b) return false;
+  var inst=b.hand[handIndex]; if(!inst) return false;
+  var card=effectiveCard(inst);
+  if(card.cost>b.energy) return false;
+  var targets;
+  if(card.aoe) targets=aliveEnemies();
+  else if(card.type==="attack"||card.poison||card.weak||card.vuln){
+    var t=b.enemies[targetIndex===undefined?state.selectedTarget:targetIndex];
+    if(!t||t.hp<=0){ t=aliveEnemies()[0]; }
+    if(!t) return false;
+    targets=[t];
+  } else targets=[];
+  b.energy-=card.cost;
+  b.hand.splice(handIndex,1);
+  state.stats.cardsPlayed++;
+  log("打出「"+card.name+"」"+(targets.length?" → "+targets.map(function(e){return e.name;}).join("、"):""));
+  if(card.hpLoss){ state.hp-=card.hpLoss; log("失去 "+card.hpLoss+" 點生命（剩 "+Math.max(0,state.hp)+"）。"); }
+  if(card.block) b.playerBlock+=card.block;
+  if(card.strength) b.strength+=card.strength;
+  if(card.heal) heal(card.heal);
+  if(card.energy) b.energy+=card.energy;
+  targets.forEach(function(e){
+    if(card.damage){ for(var h=0;h<card.hits;h++) damageEnemy(e,calcPlayerDamage(card.damage,e)); }
+    if(e.hp>0){
+      if(card.poison) e.poison+=card.poison;
+      if(card.weak) e.weak+=card.weak;
+      if(card.vuln) e.vuln+=card.vuln;
+    }
+  });
+  if(card.draw) drawCards(card.draw);
+  (card.exhaust?b.exhaust:b.discard).push(inst);
+  if(checkPlayerDeath()){ render(); return true; }
+  if(!aliveEnemies().length) battleWon();
+  render(); return true;
+}
+function battleWon(){
+  var b=state.battle, type=b.type;
+  state.stats.battlesWon++;
+  if(hasRelic("blood_vial")) heal(2);
+  if(type==="boss"){
+    state.phase="won"; state.battle=null;
+    log("👑 Boss 倒下！你征服了尖塔，本局勝利！");
+    return;
+  }
+  var gold=(type==="elite"?35:18)+randInt(16);
+  if(hasRelic("coin_purse")) gold=Math.floor(gold*1.25);
+  state.gold+=gold;
+  var choices=[], guard=0;
+  while(choices.length<3&&guard++<60){ var id=randomCardId(); if(choices.indexOf(id)<0) choices.push(id); }
+  state.reward={gold:gold,cardChoices:choices,relicId:null};
+  if(type==="elite") state.reward.relicId=gainRelic();
+  state.phase="reward"; state.battle=null;
+  log("🎉 勝利！獲得 "+gold+" 金幣，選擇一張卡牌加入牌組。");
+}
+function chooseReward(index){
+  if(state.phase!=="reward"||!state.reward) return false;
+  var id=state.reward.cardChoices[index]; if(!id) return false;
+  state.deck.push(makeCard(id));
+  log("牌組加入「"+CARDS[id].name+"」。");
+  completeNode(); return true;
+}
+function skipReward(){
+  if(state.phase!=="reward") return false;
+  log("跳過卡牌獎勵。"); completeNode(); return true;
+}
+function endTurn(){
+  var b=state.battle;
+  if(state.phase!=="battle"||!b) return false;
+  b.discard=b.discard.concat(b.hand); b.hand=[];
+  if(b.playerWeak>0) b.playerWeak--;
+  var vulnBefore=b.playerVuln;
+  /* enemy phase */
+  for(var i=0;i<b.enemies.length;i++){
+    var e=b.enemies[i]; if(e.hp<=0) continue;
+    if(e.poison>0){
+      log("☠️ "+e.name+" 中毒受到 "+e.poison+" 點傷害。");
+      damageEnemy(e,e.poison,true); e.poison--;
+      if(e.hp<=0) continue;
+    }
+    var intent=e.intent;
+    if(intent.kind==="attack"){
+      var hits=intent.hits||1;
+      for(var h=0;h<hits;h++){
+        var dmg=calcEnemyDamage(e,intent.value), dealt=dmg;
+        if(b.playerBlock>0){ var ab=Math.min(b.playerBlock,dealt); b.playerBlock-=ab; dealt-=ab; }
+        state.hp-=dealt;
+        log("🗡️ "+e.name+" 攻擊造成 "+dmg+" 點傷害（格擋後 "+dealt+"），你剩 "+Math.max(0,state.hp)+" 生命。");
+        if(hasRelic("thorns")&&e.hp>0) damageEnemy(e,3);
+        if(state.hp<=0) break;
+      }
+    } else if(intent.kind==="block"){ e.block+=intent.value; log("🛡️ "+e.name+" 獲得 "+intent.value+" 點格擋。"); }
+    else if(intent.kind==="buff"){ e.strength+=intent.value; log("💪 "+e.name+" 力量 +"+intent.value+"。"); }
+    else if(intent.kind==="debuff"){
+      if(intent.debuff==="weak"){ b.playerWeak+=intent.value; log("😖 "+e.name+" 使你虛弱 "+intent.value+" 回合。"); }
+      else { b.playerVuln+=intent.value; log("🎯 "+e.name+" 使你易傷 "+intent.value+" 回合。"); }
+    }
+    if(e.weak>0) e.weak--;
+    if(e.vuln>0) e.vuln--;
+    if(checkPlayerDeath()){ render(); return true; }
+  }
+  /* player vuln: old stacks tick down, newly applied stay */
+  var applied=b.playerVuln-vulnBefore;
+  b.playerVuln=Math.max(0,vulnBefore-1)+Math.max(0,applied);
+  if(!aliveEnemies().length){ battleWon(); render(); return true; }
+  /* new player turn */
+  b.turn++; b.playerBlock=0; refillEnergy(false);
+  b.enemies.forEach(function(e){ if(e.hp>0){ e.block=0; setIntent(e,b.turn); } });
+  drawCards(5+(hasRelic("pocket_watch")?1:0));
+  log("—— 第 "+b.turn+" 回合 ——");
+  render(); return true;
+}
+
+/* ---------- shop / rest / event ---------- */
+function openShop(){
+  var discount=hasRelic("member_card")?0.8:1;
+  var items=[], guard=0, seen={};
+  while(items.length<4&&guard++<60){
+    var id=randomCardId(); if(seen[id]) continue; seen[id]=1;
+    var base=CARDS[id].rarity==="rare"?150:CARDS[id].rarity==="uncommon"?75:45;
+    items.push({kind:"card",cardId:id,price:Math.floor((base+randInt(16))*discount),sold:false});
+  }
+  var relicPool=Object.keys(RELICS).filter(function(r){return !hasRelic(r);});
+  if(relicPool.length) items.push({kind:"relic",relicId:pick(relicPool),
+    price:Math.floor((160+randInt(40))*discount),sold:false});
+  items.push({kind:"heal",amount:Math.floor(state.maxHp*0.25),
+    price:Math.floor(50*discount),sold:false});
+  state.shop={items:items}; state.phase="shop";
+  log("🛒 商店開張，你有 "+state.gold+" 金幣。");
+}
+function buyShop(index){
+  if(state.phase!=="shop"||!state.shop) return false;
+  var item=state.shop.items[index];
+  if(!item||item.sold||state.gold<item.price) return false;
+  state.gold-=item.price; item.sold=true;
+  if(item.kind==="card"){ state.deck.push(makeCard(item.cardId)); log("買下卡牌「"+CARDS[item.cardId].name+"」。"); }
+  else if(item.kind==="relic") gainRelic(item.relicId);
+  else if(item.kind==="heal"){ heal(item.amount); log("回復 "+item.amount+" 點生命。"); }
+  render(); return true;
+}
+function leaveShop(){ if(state.phase!=="shop") return false; completeNode(); return true; }
+function restHeal(){
+  if(state.phase!=="rest") return false;
+  var amount=Math.floor(state.maxHp*0.3); heal(amount);
+  log("🔥 休息回復 "+amount+" 點生命（"+state.hp+"/"+state.maxHp+"）。");
+  completeNode(); return true;
+}
+function restUpgrade(uid){
+  if(state.phase!=="rest") return false;
+  var inst=state.deck.filter(function(c){return c.uid===uid&&!c.upgraded;})[0];
+  if(!inst) return false;
+  inst.upgraded=true;
+  log("🔨 升級了「"+CARDS[inst.cardId].name+"」→「"+CARDS[inst.cardId].name+"+」。");
+  completeNode(); return true;
+}
+function skipRest(){ if(state.phase!=="rest") return false; completeNode(); return true; }
+function chooseEvent(index){
+  if(state.phase!=="event"||!state.event) return false;
+  var choice=state.event.choices[index]; if(!choice) return false;
+  if(choice.gold&&state.gold<choice.gold) return false;
+  if(choice.gold) state.gold-=choice.gold;
+  switch(choice.effect){
+    case "heal25": heal(25); log("神龕的光芒回復了 25 點生命。"); break;
+    case "heal5": heal(5); log("稍作休息，回復 5 點生命。"); break;
+    case "relic_hurt": state.hp-=10; gainRelic(); break;
+    case "buy_relic": gainRelic(); break;
+    case "trap_gold": state.hp-=8; state.gold+=80; log("機關刺傷了你（-8 生命），但金幣 +80。"); break;
+    case "nothing": log("你全身而退。"); break;
+    case "upgrade_random":{
+      var pool=state.deck.filter(function(c){return !c.upgraded;});
+      if(pool.length){ var c=pick(pool); c.upgraded=true; log("領悟招式：「"+CARDS[c.cardId].name+"」升級！"); }
+      else { heal(10); log("無可升級，改為回復 10 點生命。"); }
+      break; }
+    case "gain_card":{ var id=randomCardId(); state.deck.push(makeCard(id));
+      log("抄錄新招：「"+CARDS[id].name+"」加入牌組。"); break; }
+  }
+  if(!checkPlayerDeath()) completeNode(); else render();
+  return true;
+}
+
+/* ---------- rendering ---------- */
+function el(id){return document.getElementById(id);}
+function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;");}
+function intentText(e){
+  var it=e.intent; if(!it) return "";
+  if(it.kind==="attack") return "🗡️ 攻擊 "+(it.value+e.strength)+((it.hits||1)>1?"×"+it.hits:"");
+  if(it.kind==="block") return "🛡️ 格擋 "+it.value;
+  if(it.kind==="buff") return "💪 強化 +"+it.value;
+  return it.debuff==="weak"?"😖 虛弱你":"🎯 易傷你";
+}
+function cardHTML(inst,attrs,disabled){
+  var c=effectiveCard(inst);
+  return '<button class="card '+c.rarity+'" '+attrs+(disabled?" disabled":"")+'>'+
+    '<span class="cost">'+c.cost+'</span> <b>'+esc(c.name)+'</b> <small style="display:inline">'+
+    (c.type==="attack"?"攻擊":"技能")+"・"+c.rarity+"</small><small>"+esc(c.desc)+"</small></button>";
+}
+var PHASE_LABEL={map:"地圖",battle:"戰鬥",reward:"獎勵",shop:"商店",rest:"休息",event:"事件",won:"🏆 通關",lost:"💀 敗北"};
+function render(){
+  if(!state||!el("st-hp")) return;
+  el("st-hp").textContent=state.hp+" / "+state.maxHp;
+  el("st-gold").textContent=String(state.gold);
+  var cur=state.currentNodeId!==null?nodeById(state.currentNodeId):null;
+  el("st-floor").textContent=cur?(cur.row+1)+" / "+ROWS:"0 / "+ROWS;
+  el("st-deck").textContent=String(state.deck.length);
+  el("st-phase").textContent=PHASE_LABEL[state.phase]||state.phase;
+  el("relics").innerHTML=state.relics.length?state.relics.map(function(r){
+    return '<span class="relic" title="'+esc(RELICS[r.id].desc)+'">'+RELICS[r.id].name+(r.used?"（已用）":"")+"</span>";
+  }).join(""):"（無）";
+  el("status").textContent=
+    state.phase==="won"?"🏆 恭喜通關！共贏下 "+state.stats.battlesWon+" 場戰鬥，打出 "+state.stats.cardsPlayed+" 張牌。輸入種子再來一局。":
+    state.phase==="lost"?"💀 本局結束於第 "+(cur?cur.row+1:0)+" 層。換個種子或策略再試一次。":
+    state.phase==="map"?"選擇發亮的節點前進。":"";
+  /* map (boss on top) */
+  var avail=availableNodes().map(function(n){return n.id;});
+  var mapHTML="";
+  for(var r=ROWS-1;r>=0;r--){
+    mapHTML+='<div class="maprow">';
+    state.map[r].forEach(function(n){
+      var cls="node"+(n.type==="boss"?" boss":"")+(avail.indexOf(n.id)>=0?" avail":"")+(n.visited?" done":"");
+      mapHTML+='<button class="'+cls+'" data-node="'+n.id+'"'+(avail.indexOf(n.id)>=0?"":" disabled")+'>'+
+        NODE_LABEL[n.type]+"<small>第 "+(n.row+1)+" 層"+(n.next.length?" → "+n.next.length+" 條路":"")+"</small></button>";
+    });
+    mapHTML+="</div>";
+  }
+  el("map").innerHTML=mapHTML;
+  Array.prototype.forEach.call(el("map").querySelectorAll("[data-node]"),function(btn){
+    btn.addEventListener("click",function(){ chooseNode(Number(btn.getAttribute("data-node"))); });
+  });
+  /* panels */
+  el("battlePanel").classList.toggle("hidden",state.phase!=="battle");
+  el("rewardPanel").classList.toggle("hidden",state.phase!=="reward");
+  el("shopPanel").classList.toggle("hidden",state.phase!=="shop");
+  el("restPanel").classList.toggle("hidden",state.phase!=="rest");
+  el("eventPanel").classList.toggle("hidden",state.phase!=="event");
+  if(state.phase==="battle"&&state.battle){
+    var b=state.battle;
+    el("turnInfo").textContent="— 第 "+b.turn+" 回合";
+    el("enemies").innerHTML=b.enemies.map(function(e,i){
+      var pct=e.maxHp?Math.round(e.hp/e.maxHp*100):0;
+      return '<button class="enemy'+(i===state.selectedTarget?" selected":"")+'" data-enemy="'+i+'"'+(e.hp<=0?" disabled":"")+'>'+
+        "<b>"+esc(e.name)+"</b>"+(e.hp<=0?"（已擊倒）":"")+
+        '<div class="bar"><i style="width:'+pct+'%"></i></div>'+
+        "❤️ "+e.hp+" / "+e.maxHp+(e.block?"　🛡️ "+e.block:"")+(e.poison?"　☠️ 毒 "+e.poison:"")+
+        (e.weak?"　虛弱 "+e.weak:"")+(e.vuln?"　易傷 "+e.vuln:"")+(e.strength?"　💪 "+e.strength:"")+
+        (e.hp>0?'<div class="intent">意圖：'+intentText(e)+"</div>":"")+"</button>";
+    }).join("");
+    Array.prototype.forEach.call(el("enemies").querySelectorAll("[data-enemy]"),function(btn){
+      btn.addEventListener("click",function(){ state.selectedTarget=Number(btn.getAttribute("data-enemy")); render(); });
+    });
+    el("playerInfo").textContent="你：❤️ "+state.hp+"/"+state.maxHp+"　🛡️ 格擋 "+b.playerBlock+
+      "　⚡ 能量 "+b.energy+(b.strength?"　💪 力量 "+b.strength:"")+
+      (b.playerWeak?"　虛弱 "+b.playerWeak:"")+(b.playerVuln?"　易傷 "+b.playerVuln:"");
+    el("hand").innerHTML=b.hand.length?b.hand.map(function(inst,i){
+      return cardHTML(inst,'data-hand="'+i+'"',effectiveCard(inst).cost>b.energy);
+    }).join(""):'<p class="note">手牌已空，結束回合吧。</p>';
+    Array.prototype.forEach.call(el("hand").querySelectorAll("[data-hand]"),function(btn){
+      btn.addEventListener("click",function(){ playCard(Number(btn.getAttribute("data-hand"))); });
+    });
+    el("pileInfo").textContent="抽牌堆 "+b.drawPile.length+"　棄牌堆 "+b.discard.length+"　消耗堆 "+b.exhaust.length;
+  }
+  if(state.phase==="reward"&&state.reward){
+    el("rewardInfo").textContent="獲得 "+state.reward.gold+" 金幣"+
+      (state.reward.relicId?"，並取得遺物 "+RELICS[state.reward.relicId].name:"")+"。選擇一張卡：";
+    el("rewardCards").innerHTML=state.reward.cardChoices.map(function(id,i){
+      return cardHTML({uid:0,cardId:id,upgraded:false},'data-reward="'+i+'"',false);
+    }).join("");
+    Array.prototype.forEach.call(el("rewardCards").querySelectorAll("[data-reward]"),function(btn){
+      btn.addEventListener("click",function(){ chooseReward(Number(btn.getAttribute("data-reward"))); });
+    });
+  }
+  if(state.phase==="shop"&&state.shop){
+    el("shopItems").innerHTML=state.shop.items.map(function(item,i){
+      var label=item.kind==="card"?null:item.kind==="relic"
+        ?"<b>"+RELICS[item.relicId].name+"</b><small>"+esc(RELICS[item.relicId].desc)+"</small>"
+        :"<b>❤️ 治療</b><small>回復 "+item.amount+" 點生命</small>";
+      var dis=item.sold||state.gold<item.price;
+      if(item.kind==="card"){
+        var c=effectiveCard({uid:0,cardId:item.cardId,upgraded:false});
+        return '<button class="card '+c.rarity+'" data-shop="'+i+'"'+(dis?" disabled":"")+'>'+
+          '<span class="cost">'+c.cost+"</span> <b>"+esc(c.name)+"</b><small>"+esc(c.desc)+
+          "</small><small>💰 "+item.price+" 金幣"+(item.sold?"（已售出）":"")+"</small></button>";
+      }
+      return '<button class="card" data-shop="'+i+'"'+(dis?" disabled":"")+">"+label+
+        "<small>💰 "+item.price+" 金幣"+(item.sold?"（已售出）":"")+"</small></button>";
+    }).join("");
+    Array.prototype.forEach.call(el("shopItems").querySelectorAll("[data-shop]"),function(btn){
+      btn.addEventListener("click",function(){ buyShop(Number(btn.getAttribute("data-shop"))); });
+    });
+  }
+  if(state.phase==="rest"){
+    el("restCards").innerHTML=state.deck.filter(function(c){return !c.upgraded;}).map(function(inst){
+      return cardHTML(inst,'data-upgrade="'+inst.uid+'"',false);
+    }).join("")||'<p class="note">所有卡牌都已升級。</p>';
+    Array.prototype.forEach.call(el("restCards").querySelectorAll("[data-upgrade]"),function(btn){
+      btn.addEventListener("click",function(){ restUpgrade(Number(btn.getAttribute("data-upgrade"))); });
+    });
+  }
+  if(state.phase==="event"&&state.event){
+    el("eventTitle").textContent=state.event.title;
+    el("eventText").textContent=state.event.text;
+    el("eventChoices").innerHTML=state.event.choices.map(function(c,i){
+      var dis=c.gold&&state.gold<c.gold;
+      return '<button data-event="'+i+'"'+(dis?" disabled":"")+">"+esc(c.label)+"</button>";
+    }).join("");
+    Array.prototype.forEach.call(el("eventChoices").querySelectorAll("[data-event]"),function(btn){
+      btn.addEventListener("click",function(){ chooseEvent(Number(btn.getAttribute("data-event"))); });
+    });
+  }
+  el("log").textContent=state.log.slice(-30).join("\n");
+  el("log").scrollTop=el("log").scrollHeight;
+}
+
+/* ---------- UI wiring ---------- */
+el("b-new").addEventListener("click",function(){ newRun(el("seed").value.trim()||undefined); });
+el("b-deck").addEventListener("click",function(){
+  var v=el("deckView"), show=v.classList.contains("hidden");
+  v.classList.toggle("hidden",!show);
+  if(show){
+    var counts={};
+    state.deck.forEach(function(c){ var n=effectiveCard(c).name; counts[n]=(counts[n]||0)+1; });
+    v.textContent="牌組（"+state.deck.length+" 張）："+Object.keys(counts).map(function(n){
+      return n+" ×"+counts[n]; }).join("、");
+  }
+});
+el("b-end").addEventListener("click",endTurn);
+el("b-skip-reward").addEventListener("click",skipReward);
+el("b-leave-shop").addEventListener("click",leaveShop);
+el("b-rest-heal").addEventListener("click",restHeal);
+el("b-skip-rest").addEventListener("click",skipRest);
+
+newRun("尖塔牌途-1");
+
+/* ---------- test hook ---------- */
+window.__app={
+  CARDS:CARDS,RELICS:RELICS,ENEMIES:ENEMIES,EVENTS:EVENTS,ROWS:ROWS,
+  get state(){return state;},
+  newRun:newRun,stateHash:stateHash,hashSeed:hashSeed,
+  availableNodes:availableNodes,nodeById:nodeById,allNodes:allNodes,chooseNode:chooseNode,
+  startBattle:startBattle,startBattleWith:startBattleWith,
+  playCard:playCard,endTurn:endTurn,drawCards:drawCards,
+  chooseReward:chooseReward,skipReward:skipReward,
+  buyShop:buyShop,leaveShop:leaveShop,restHeal:restHeal,restUpgrade:restUpgrade,skipRest:skipRest,
+  chooseEvent:chooseEvent,gainRelic:gainRelic,hasRelic:hasRelic,heal:heal,
+  effectiveCard:effectiveCard,makeCard:makeCard,calcPlayerDamage:calcPlayerDamage,
+  calcEnemyDamage:calcEnemyDamage,damageEnemy:damageEnemy,aliveEnemies:aliveEnemies,
+  intentText:intentText,randomCardId:randomCardId
+};
+})();
+</script>
+</body>
+</html>
